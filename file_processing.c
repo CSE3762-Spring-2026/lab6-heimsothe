@@ -12,6 +12,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <stdint.h>
 
 // POSIX/system headers
 #include <sys/stat.h>
@@ -59,7 +60,7 @@ cJSON *processFile(const char *filePath, const char *fileName,
         fclose(fp);
         return NULL;
     }
-    long fileSize = fileStat.st_size;
+    int64_t fileSize = (int64_t)fileStat.st_size;
 
     // Initialize the full-file SHA256 context
     // This context lives for the entire file, accumulating all bytes

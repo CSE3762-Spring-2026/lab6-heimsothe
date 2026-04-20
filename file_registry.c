@@ -61,7 +61,7 @@ struct FileInfo *findFileByHash(struct FileInfo *head, const char *hash) {
  * ================================================================ */
 int isClientRegistered(struct FileInfo *node, const char *ip, int port) {
     for (int i = 0; i < node->numberOfPeers; i++) {
-        /* Check both IP and port — a client is uniquely identified
+        /* Check both IP and port - a client is uniquely identified
          * by the (IP, port) pair from recvfrom(). */
         if (strcmp(node->clientIP[i], ip) == 0 &&
             node->clientPort[i] == port) {
@@ -87,7 +87,7 @@ int isClientRegistered(struct FileInfo *node, const char *ip, int port) {
  * 
  * ================================================================ */
 int addPeerToFile(struct FileInfo *node, const char *ip, int port) {
-    // Check for duplicate — same client already registered
+    // Check for duplicate - same client already registered
     if (isClientRegistered(node, ip, port)) {
         printf("  -> Client %s:%d already registered for this file\n", ip, port);
         return -1;
@@ -126,8 +126,9 @@ int addPeerToFile(struct FileInfo *node, const char *ip, int port) {
  * 
  * ================================================================ */
 struct FileInfo *createFileInfo(const char *filename, const char *hash,
+                                int64_t fileSize,
                                 const char *ip, int port) {
-    
+
     // Allocate memory for the new node
     struct FileInfo *node = malloc(sizeof(struct FileInfo));
     if (node == NULL) {
@@ -144,6 +145,9 @@ struct FileInfo *createFileInfo(const char *filename, const char *hash,
 
     strncpy(node->fullFileHash, hash, sizeof(node->fullFileHash) - 1);
     node->fullFileHash[sizeof(node->fullFileHash) - 1] = '\0';
+
+    // Store the file size
+    node->fileSize = fileSize;
 
     // Register the first client using addPeerToFile()
     addPeerToFile(node, ip, port);
@@ -182,15 +186,18 @@ int registerFile(struct FileInfo **head, cJSON *fileObj,
      * ---------------------------------------------------------- */
     cJSON *nameItem = cJSON_GetObjectItem(fileObj, "fileName");
     cJSON *hashItem = cJSON_GetObjectItem(fileObj, "fullFileHash");
+    cJSON *sizeItem = cJSON_GetObjectItem(fileObj, "fileSize");
 
     const char *filename = cJSON_GetStringValue(nameItem);
     const char *hash     = cJSON_GetStringValue(hashItem);
 
-    // Validate that both fields were present and are strings
-    if (filename == NULL || hash == NULL) {
-        printf("Error: JSON missing 'fileName' or 'fullFileHash' field\n");
+    // Validate, every upload must have fileName, fullFileHash, and fileSize.
+    if (filename == NULL || hash == NULL || !cJSON_IsNumber(sizeItem)) {
+        printf("Error: JSON missing 'fileName', 'fullFileHash', or 'fileSize' field\n");
         return -1;
     }
+
+    int64_t fileSize = (int64_t)cJSON_GetNumberValue(sizeItem);
 
     // Step 2: Search for an existing node with the same hash
     struct FileInfo *existing = findFileByHash(*head, hash);
@@ -200,6 +207,7 @@ int registerFile(struct FileInfo **head, cJSON *fileObj,
         printf("  -> File '%s' already in registry, adding peer %s:%d\n",
                filename, clientIP, clientPort);
         addPeerToFile(existing, clientIP, clientPort);
+        // Do NOT overwrite existing->fileSize. Same hash implies same bytes.
     }
 
     // New file, create a node and insert at the head of the linked list.
@@ -208,8 +216,9 @@ int registerFile(struct FileInfo **head, cJSON *fileObj,
                clientIP, clientPort);
 
         struct FileInfo *newNode = createFileInfo(filename, hash,
+                                                  fileSize,
                                                   clientIP, clientPort);
-        
+
         // Check if the node was created successfully
         if (newNode == NULL) {
             printf("Error: Failed to create FileInfo for '%s'\n", filename);
@@ -246,7 +255,7 @@ int printFileList(struct FileInfo *head) {
 
     // Handle empty registry
     if (head == NULL) {
-        printf("  (empty — no files registered)\n");
+        printf("  (empty - no files registered)\n");
         printf("====================================================\n\n");
         lines += 3;  // message + footer + trailing blank
         return lines;

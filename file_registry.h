@@ -14,6 +14,7 @@
 #define FILE_REGISTRY_H
 
 #include <arpa/inet.h>   // for INET_ADDRSTRLEN
+#include <stdint.h>      // for int64_t
 #include "libs/cJSON.h"  // for cJSON type in registerFile()
 
 #define MAXPEERS 100      // Maximum number of clients per file
@@ -32,11 +33,12 @@
  * 
  * ================================================================ */
 struct FileInfo {
-    char filename[100];
-    char fullFileHash[65];
-    char clientIP[MAXPEERS][INET_ADDRSTRLEN];
-    int  clientPort[MAXPEERS];
-    int  numberOfPeers;
+    char    filename[100];
+    char    fullFileHash[65];
+    int64_t fileSize;
+    char    clientIP[MAXPEERS][INET_ADDRSTRLEN];
+    int     clientPort[MAXPEERS];
+    int     numberOfPeers;
     struct FileInfo *next;
 };
 
@@ -98,6 +100,7 @@ int addPeerToFile(struct FileInfo *node, const char *ip, int port);
  * 
  * ================================================================ */
 struct FileInfo *createFileInfo(const char *filename, const char *hash,
+                                int64_t fileSize,
                                 const char *ip, int port);
 
 /* ================================================================
