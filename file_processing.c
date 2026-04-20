@@ -173,6 +173,7 @@ cJSON *processFile(const char *filePath, const char *fileName,
         return NULL;
     }
 
+    cJSON_AddStringToObject(fileObj, "requestType", "upload");
     cJSON_AddStringToObject(fileObj, "fileName", fileName);
     cJSON_AddNumberToObject(fileObj, "fileSize", fileSize);
     cJSON_AddNumberToObject(fileObj, "numberOfChunks", chunkCount);
