@@ -1,0 +1,34 @@
+# Makefile for client and server
+CC = gcc
+CFLAGS = -Wall -g
+
+C_SRCS = client.c file_processing.c utils/utils.c libs/cJSON.c
+C_HDRS = libs/cJSON.h file_processing.h utils/utils.h
+
+S_SRCS = server.c libs/cJSON.c utils/utils.c file_registry.c
+S_HDRS = libs/cJSON.h utils/utils.h file_registry.h
+
+# setup for system
+# OpenSSL is installed via Homebrew on macOS - we need to tell the compiler
+# where to find the headers (-I) and where to find the libraries (-L)
+OPENSSL_PREFIX = $(shell brew --prefix openssl)
+CFLAGS += -I$(OPENSSL_PREFIX)/include
+LDFLAGS = -L$(OPENSSL_PREFIX)/lib
+LIBS = -lssl -lcrypto
+
+all: client server
+
+client: $(C_SRCS) $(C_HDRS)
+	$(CC) $(CFLAGS) -o client $(C_SRCS) $(LDFLAGS) $(LIBS)
+
+server: $(S_SRCS) $(S_HDRS)
+	$(CC) $(CFLAGS) -o server $(S_SRCS)
+
+# client_send_array: $(C_ARRAY_SRCS) $(C_HDRS)
+# 	$(CC) $(CFLAGS) -o client_send_array $(C_ARRAY_SRCS) $(LDFLAGS) $(LIBS)
+
+clean:
+	rm -rf client server client.dSYM/ server.dSYM/
+
+# clean:
+# 	rm -rf client server client_send_array client.dSYM/ server.dSYM/ client_send_array.dSYM/
