@@ -33,6 +33,12 @@
 #include "file_processing.h"
 
 
+// Forward declarations
+static int uploadDirectory(int sd, const struct sockaddr_in *server_address,
+                           const char *destIP, int destPort,
+                           const char *dirPath, const char *chunksDir);
+
+
 /* ================================================================
  * main():
  * Orchestrator for Client
@@ -41,15 +47,8 @@
  *   1. Validate arguments (multicast IP, port, directory path)
  *   2. Create socket and set destination address
  *   3. Create CHUNKS/ subdirectory
- *   4. Open directory and iterate over regular files
- *   5. For each file:
- *      a. processFile() -> cJSON object with metadata
- *          - chunk, hash, store
- *      b. Serialize to unformatted JSON string (for sending)
- *      c. Print formatted JSON + destination to stdout
- *      d. sendto() the compact JSON to the multicast group
- *      e. Cleanup and sleep 500ms
- *   6. Cleanup and exit
+ *   4. Upload file metadata for each file in the directory
+ *   5. Cleanup and exit
  * ================================================================ */
 int main(int argc, char *argv[]) {
     int sd;                             // Socket descriptor
@@ -91,16 +90,47 @@ int main(int argc, char *argv[]) {
 
     printf("=====================================================\n\n");
 
-    // Step 4: Open directory and iterate over files
-    DIR *dir = opendir(dirPath);
-    if (dir == NULL) {
-        perror("opendir");
-        printf("Error: Could not open directory: %s\n", dirPath);
+    // Step 4: Upload metadata for each file in the directory to the multicast group
+    if (uploadDirectory(sd, &server_address, argv[1], portNumber, dirPath, chunksDir) != 0) {
         close(sd);
         exit(1);
     }
 
-    // Step 5: Process, serialize, send each file
+    // Step 5: Cleanup
+    close(sd);
+
+    printf("All files processed and sent.\n");
+    return 0;
+}
+
+
+/* ================================================================
+ * uploadDirectory():
+ * Iterates over files in `dirPath`, processes each with processFile()
+ * (chunk + hash + store), and sends each file's JSON metadata as a UDP
+ * datagram to the multicast group.
+ *
+ * Parameters:
+ *  - sd:             UDP socket descriptor
+ *  - server_address: destination (multicast group + port)
+ *  - destIP:         multicast IP string
+ *  - destPort:       destination port
+ *  - dirPath:        directory to scan for files
+ *  - chunksDir:      directory where chunks will be written
+ *
+ * Returns: 0 on success, -1 if the directory could not be opened.
+ * ================================================================ */
+static int uploadDirectory(int sd, const struct sockaddr_in *server_address,
+                           const char *destIP, int destPort,
+                           const char *dirPath, const char *chunksDir) {
+    DIR *dir = opendir(dirPath);
+    if (dir == NULL) {
+        perror("opendir");
+        printf("Error: Could not open directory: %s\n", dirPath);
+        return -1;
+    }
+
+    // Process, serialize, send each file
     struct dirent *entry;
     while ((entry = readdir(dir)) != NULL) {
         // Skip "." and ".." directory entries
@@ -126,14 +156,14 @@ int main(int argc, char *argv[]) {
 
         printf("Processing: %s (%lld bytes)\n", entry->d_name, (long long)entryStat.st_size);
 
-        // Step 5a: Process the file: chunk it, hash it, store chunks
+        // Step a: Process the file: chunk it, hash it, store chunks
         cJSON *fileObj = processFile(filePath, entry->d_name, chunksDir);
         if (fileObj == NULL) {
             printf("Warning: Failed to process %s, skipping\n", entry->d_name);
             continue;
         }
 
-        // Step 5b: Serialize object to unformatted JSON string for sending
+        // Step b: Serialize object to unformatted JSON string for sending
         char *jsonString = cJSON_PrintUnformatted(fileObj);
         if (jsonString == NULL) {
             printf("Error: cJSON_PrintUnformatted() failed for %s, skipping\n",
@@ -142,37 +172,32 @@ int main(int argc, char *argv[]) {
             continue;
         }
 
-
-        // Step 5c: Send the JSON datagram via sendto()
+        // Step c: Send the JSON datagram via sendto()
         ssize_t bytesSent = sendto(sd, jsonString, strlen(jsonString), 0,
-                                   (struct sockaddr *)&server_address,
-                                   sizeof(server_address));
+                                   (const struct sockaddr *)server_address,
+                                   sizeof(*server_address));
 
         if (bytesSent == -1) {
             perror("sendto");
             printf("Error: Failed to send data for %s, skipping\n", entry->d_name);
         }
 
-        // Step 5d: Print what was sent (formatted)
+        // Step d: Print what was sent (formatted)
         char *formattedJson = cJSON_Print(fileObj);
         if (formattedJson != NULL) {
-            printf("Sent to %s:%d:\n", argv[1], portNumber);
+            printf("Sent to %s:%d:\n", destIP, destPort);
             printf("=====================================================\n");
             printf("%s\n", formattedJson);
             printf("=====================================================\n\n");
             cJSON_free(formattedJson);
         }
 
-        // Step 5e: Cleanup and delay
+        // Step e: Cleanup and delay
         cJSON_free(jsonString);
         cJSON_Delete(fileObj);
         usleep(500000);
     }
 
-    // Step 6: Cleanup
     closedir(dir);
-    close(sd);
-
-    printf("All files processed and sent.\n");
     return 0;
 }
