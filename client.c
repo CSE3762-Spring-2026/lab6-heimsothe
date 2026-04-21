@@ -23,6 +23,7 @@
 // POSIX/system headers
 #include <unistd.h>
 #include <sys/stat.h>
+#include <sys/select.h>         // fd_set, FD_ZERO, FD_SET, FD_ISSET, select
 #include <dirent.h>
 
 // Networking headers
@@ -52,11 +53,16 @@ static void handleIncomingResponse(int sd, struct FileInfo **aggregated);
  * Orchestrator for Client
  *
  * Flow:
- *   1. Validate arguments (multicast IP, port, directory path)
- *   2. Create socket and set destination address
- *   3. Create CHUNKS/ subdirectory
- *   4. Upload file metadata for each file in the directory
- *   5. Cleanup and exit
+ *   Phase 1 setup and upload:
+ *     1. Validate arguments (multicast IP, port, directory path)
+ *     2. Create socket and set destination address
+ *     3. Create CHUNKS/ subdirectory
+ *     4. Upload file metadata for each file in the directory
+ *   Phase 2 event loop:
+ *     5. select() on stdin + socket, dispatch to menu handler or
+ *        incoming queryResponse handler until user chooses exit
+ *   Phase 3 cleanup:
+ *     6. Free aggregated registry and close socket
  * ================================================================ */
 int main(int argc, char *argv[]) {
     int sd;                             // Socket descriptor
@@ -104,10 +110,67 @@ int main(int argc, char *argv[]) {
         exit(1);
     }
 
-    // Step 5: Cleanup
+    printf("All files processed and sent. Entering menu.\n");
+
+    /* ----------------------------------------------------------
+     * Step 5: Event loop
+     *
+     * select() blocks until user menu input (stdin) or the socket
+     * receives a queryResponse from a server, then dispatch based
+     * on which fd.
+     * ---------------------------------------------------------- */
+    struct FileInfo *aggregated = NULL;  // client-side aggregated registry
+    int liveLines = 0;                   // newlines emitted by previous render
+
+    renderLiveRegion(aggregated, &liveLines);  // initial menu prompt
+
+    while (1) {
+        // Rebuild the fd_set every iteration and clear state
+        fd_set fds;
+        FD_ZERO(&fds);
+        FD_SET(STDIN_FILENO, &fds);
+        FD_SET(sd, &fds);
+        int max = (sd > STDIN_FILENO) ? sd : STDIN_FILENO;
+
+        // NULL timeout: block indefinitely until at least one fd is readable.
+        int rc = select(max + 1, &fds, NULL, NULL, NULL);
+        if (rc < 0) {
+            if (errno == EINTR) {
+                continue; // interrupted by signal: just retry
+            }
+            else {
+                perror("select");
+                break; // error: exit the loop
+            }
+        }
+
+        // Two independent if branches. A single select() can report both fds ready simultaneously.
+        // Stdin branch: user typed a menu choice
+        if (FD_ISSET(STDIN_FILENO, &fds)) {
+            int choice = readMenuChoice();
+            if (choice == 1) {
+                sendQuery(sd, &server_address);
+            }
+            else if (choice == 2 || choice == -2) {
+                break;  // explicit exit (2) or EOF / ^D (-2)
+            }
+            // choice == -1 (invalid) falls through to the re-render, silently reprompt
+            renderLiveRegion(aggregated, &liveLines);
+        }
+
+        // Socket branch: a server replied with a queryResponse
+        if (FD_ISSET(sd, &fds)) {
+            handleIncomingResponse(sd, &aggregated);
+            renderLiveRegion(aggregated, &liveLines);
+        }
+    }
+
+    
+    // Step 6 cleanup: walk the aggregated list, free every node, and close the socket.
+    freeFileRegistry(&aggregated);
     close(sd);
 
-    printf("All files processed and sent.\n");
+    printf("Exiting...\n");
     return 0;
 }
 
