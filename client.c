@@ -34,6 +34,8 @@
 #include "file_processing.h"
 #include "file_registry.h"      // struct FileInfo, registerFileFromQueryResponse
 
+#define BUFFER_SIZE 65508
+
 
 // Forward declarations
 static int  uploadDirectory(int sd, const struct sockaddr_in *server_address,
@@ -42,6 +44,7 @@ static int  uploadDirectory(int sd, const struct sockaddr_in *server_address,
 static int  sendQuery(int sd, const struct sockaddr_in *server_address);
 static int  readMenuChoice(void);
 static void renderLiveRegion(struct FileInfo *head, int *liveLines);
+static void handleIncomingResponse(int sd, struct FileInfo **aggregated);
 
 
 /* ================================================================
@@ -343,4 +346,66 @@ static void renderLiveRegion(struct FileInfo *head, int *liveLines) {
     fflush(stdout);
 
     *liveLines = newlines;
+}
+
+
+/* ================================================================
+ * handleIncomingResponse():
+ * Reads one UDP datagram from sd, expects a queryResponse, and
+ * merges its files[] into the aggregated FileInfo registry. Silently 
+ * drops any datagram whose requestType is not "queryResponse".
+ *
+ * Parameters:
+ *   sd         - socket descriptor (the same one we send on)
+ *   aggregated - pointer to the head pointer of the client-side registry;
+ *                double pointer because merging may create the first node
+ * ================================================================ */
+static void handleIncomingResponse(int sd, struct FileInfo **aggregated) {
+    // Step 1: Receive a UDP datagram from the multicast group.
+    char buf[BUFFER_SIZE];
+    struct sockaddr_in from;
+    socklen_t fromlen = sizeof(from);
+
+    ssize_t n = recvfrom(sd, buf, sizeof(buf) - 1, 0,
+                         (struct sockaddr *)&from, &fromlen);
+    if (n < 0) {
+        perror("recvfrom(queryResponse)");
+        return;
+    }
+    buf[n] = '\0'; // Null terminate the buffer.
+
+    // Step 2: Parse the raw bytes into a cJSON tree.
+    cJSON *root = cJSON_Parse(buf);
+    if (root == NULL) {
+        printf("Error: Invalid JSON on client socket, dropping\n");
+        return;
+    }
+
+    // Step 3: Validate requestType. Anything other than "queryResponse" is dropped.
+    const char *reqType = cJSON_GetStringValue(
+        cJSON_GetObjectItem(root, "requestType"));
+    if (reqType == NULL || strcmp(reqType, "queryResponse") != 0) {
+        cJSON_Delete(root);
+        return;
+    }
+
+    // Step 4: Extract the files[] array.
+    cJSON *files = cJSON_GetObjectItem(root, "files");
+    if (!cJSON_IsArray(files)) {
+        printf("Error: queryResponse missing 'files' array, dropping\n");
+        cJSON_Delete(root);
+        return;
+    }
+
+    // Step 5: Merge every file entry into the aggregated registry.
+    int count = cJSON_GetArraySize(files);
+    for (int i = 0; i < count; i++) {
+        cJSON *f = cJSON_GetArrayItem(files, i);
+        if (registerFileFromQueryResponse(aggregated, f) != 0) {
+            printf("Warning: could not merge queryResponse file index %d\n", i);
+        }
+    }
+
+    // Step 6: Free the parsed tree (children are freed recursively).
+    cJSON_Delete(root);
 }
