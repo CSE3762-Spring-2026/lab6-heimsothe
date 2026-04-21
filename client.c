@@ -34,9 +34,10 @@
 
 
 // Forward declarations
-static int uploadDirectory(int sd, const struct sockaddr_in *server_address,
-                           const char *destIP, int destPort,
-                           const char *dirPath, const char *chunksDir);
+static int  uploadDirectory(int sd, const struct sockaddr_in *server_address,
+                            const char *destIP, int destPort,
+                            const char *dirPath, const char *chunksDir);
+static int sendQuery(int sd, const struct sockaddr_in *server_address);
 
 
 /* ================================================================
@@ -199,5 +200,48 @@ static int uploadDirectory(int sd, const struct sockaddr_in *server_address,
     }
 
     closedir(dir);
+    return 0;
+}
+
+
+/* ================================================================
+ * sendQuery():
+ * Sends a multicast `query` request to the configured group.
+ * Servers on the group reply with a unicast `queryResponse`
+ *
+ * Parameters:
+ *  - sd:             UDP socket descriptor
+ *  - server_address: multicast destination (group + port)
+ * ================================================================ */
+static int sendQuery(int sd, const struct sockaddr_in *server_address) {
+    // Step 1: Build the query object: {"requestType":"query"}
+    cJSON *q = cJSON_CreateObject();
+    if (q == NULL) {
+        printf("Error: cJSON_CreateObject failed in sendQuery\n");
+        return -1;
+    }
+    cJSON_AddStringToObject(q, "requestType", "query");
+
+    // Step 2: Serialize to a compact JSON string
+    char *s = cJSON_PrintUnformatted(q);
+    if (s == NULL) {
+        printf("Error: cJSON_PrintUnformatted failed in sendQuery\n");
+        cJSON_Delete(q);
+        return -1;
+    }
+
+    // Step 3: Multicast the query datagram
+    ssize_t sent = sendto(sd, s, strlen(s), 0,
+                          (const struct sockaddr *)server_address,
+                          sizeof(*server_address));
+
+    // Step 4: Cleanup printed string and cJSON tree
+    cJSON_free(s);
+    cJSON_Delete(q);
+
+    if (sent == -1) {
+        perror("sendto(query)");
+        return -1;
+    }
     return 0;
 }
