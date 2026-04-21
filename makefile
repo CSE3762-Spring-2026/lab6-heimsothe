@@ -1,14 +1,14 @@
 # ================================================================
-# Makefile - Lab 5: Server-Side File Registry with Client Tracking
+# Makefile - Lab 6: Distributed File Information Retrieval System
 # Author: Elijah Heimsoth
-# Date: 04-10-2026
+# Date: 04-20-2026
 # ================================================================
 
 CC = gcc
 CFLAGS = -Wall -g
 
-C_SRCS = client.c libs/cJSON.c file_processing.c utils/utils.c
-C_HDRS = libs/cJSON.h file_processing.h utils/utils.h
+C_SRCS = client.c libs/cJSON.c file_processing.c utils/utils.c file_registry.c
+C_HDRS = libs/cJSON.h file_processing.h utils/utils.h file_registry.h
 
 S_SRCS = server.c libs/cJSON.c utils/utils.c file_registry.c
 S_HDRS = libs/cJSON.h utils/utils.h file_registry.h
