@@ -50,6 +50,8 @@
 
 int joinMulticastGroup(int sd, const char *multicastIP);
 void handleFileObject(struct FileInfo **head, cJSON *obj, const char *ip, int port);
+void dispatchRequest(int sd, cJSON *obj, struct FileInfo **head,
+                     struct sockaddr_in *from, const char *ip, int port);
 
 
 /* ================================================================
@@ -183,9 +185,9 @@ int main(int argc, char *argv[]) {
                     printf("Error: Could not print array item %d\n", i);
                 }
 
-                // Register this file in the linked list
-                handleFileObject(&fileList, item, clientIP,
-                                 ntohs(client_address.sin_port));
+                // Route this file object through the requestType dispatcher
+                dispatchRequest(sd, item, &fileList, &client_address,
+                                clientIP, ntohs(client_address.sin_port));
             }
         }
         // Single object case: print it directly
@@ -199,9 +201,9 @@ int main(int argc, char *argv[]) {
                 printf("Error: Could not print JSON object\n");
             }
 
-            // Register this file in the linked list
-            handleFileObject(&fileList, json, clientIP,
-                             ntohs(client_address.sin_port));
+            // Route this JSON object through the requestType dispatcher
+            dispatchRequest(sd, json, &fileList, &client_address,
+                            clientIP, ntohs(client_address.sin_port));
         }
         // Unexpected JSON type (not an object or array)
         else {
@@ -294,5 +296,51 @@ void handleFileObject(struct FileInfo **head, cJSON *obj,
     int result = registerFile(head, obj, ip, port);
     if (result != 0) {
         printf("Warning: Failed to register file from %s:%d\n", ip, port);
+    }
+}
+
+
+/* ================================================================
+ * dispatchRequest():
+ * Reads "requestType" from a parsed JSON object and routes to the
+ * matching handler:
+ *   - "upload" -> handleFileObject() (Lab 5 registration path)
+ *   - "query"  -> handleQuery()
+ * 
+ * Logs and returns for missing or unknown requestType values.
+ *
+ * Parameters:
+ *   sd    - server socket descriptor
+ *   obj   - parsed cJSON object
+ *   head  - double pointer to the FileInfo list head
+ *   from  - the sender's sockaddr_in from recvfrom()
+ *   ip    - sender's IP as printable string
+ *   port  - sender's port (host byte order)
+ * ================================================================ */
+void dispatchRequest(int sd, cJSON *obj, struct FileInfo **head,
+                     struct sockaddr_in *from, const char *ip, int port) {
+    cJSON *typeItem = cJSON_GetObjectItem(obj, "requestType");
+    const char *reqType = cJSON_GetStringValue(typeItem);
+
+    // Validate, requestType must be present.
+    if (reqType == NULL) {
+        printf("  -> Error: missing requestType field, dropping\n");
+        return;
+    }
+
+    // Upload request, handle the file object.
+    if (strcmp(reqType, "upload") == 0) {
+        handleFileObject(head, obj, ip, port);
+    }
+    
+    // Query request, handle the query object.
+    else if (strcmp(reqType, "query") == 0) {
+        printf("  -> Received query from %s:%d (handler not yet wired)\n",
+               ip, port);
+    }
+    
+    // Unknown requestType, drop the request.
+    else {
+        printf("  -> Error: unknown requestType '%s', dropping\n", reqType);
     }
 }
