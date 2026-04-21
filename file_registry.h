@@ -43,70 +43,10 @@ struct FileInfo {
 };
 
 /* ================================================================
- * findFileByHash():
- * Search the linked list for a node with a matching fullFileHash.
- *
- * Parameters:
- *  - head: pointer to the first node in the linked list
- *  - hash: the SHA-256 hash string to search for
- *
- * Returns: pointer to the matching node, or NULL if not found
- * 
- * ================================================================ */
-struct FileInfo *findFileByHash(struct FileInfo *head, const char *hash);
-
-/* ================================================================
- * isClientRegistered():
- * Check if a client, identified by IP + port, is already registered 
- * in a FileInfo node's peer arrays.
- *
- * Parameters:
- *  - node: the FileInfo node to check
- *  - ip: client IP address string
- *  - port: client port number
- *
- * Returns: 1 if the client is already registered, 0 if not
- * 
- * ================================================================ */
-int isClientRegistered(struct FileInfo *node, const char *ip, int port);
-
-/* ================================================================
- * addPeerToFile():
- * Add a client's IP and port to an existing FileInfo node.
- * Checks for duplicates and MAXPEERS capacity before adding.
- *
- * Parameters:
- *  - node: the FileInfo node to add the client to
- *  - ip: client IP address string
- *  - port: client port number
- *
- * Returns: 0 on success, -1 if duplicate or MAXPEERS reached
- * 
- * ================================================================ */
-int addPeerToFile(struct FileInfo *node, const char *ip, int port);
-
-/* ================================================================
- * createFileInfo():
- * Allocates a new FileInfo node, initializes all fields, and
- * registers the first client.
- *
- * Parameters:
- *  - filename: the file's name
- *  - hash: the file's SHA-256 hash string
- *  - ip: first client's IP address string
- *  - port: first client's port number
- *
- * Returns: pointer to the new node, or NULL on malloc failure
- * 
- * ================================================================ */
-struct FileInfo *createFileInfo(const char *filename, const char *hash,
-                                int64_t fileSize,
-                                const char *ip, int port);
-
-/* ================================================================
  * registerFile():
- * Extracts fileName and fullFileHash from a parsed cJSON object, 
- * finds or creates the FileInfo node, and adds  the client as a peer.
+ * Extracts fileName, fullFileHash, and fileSize from a parsed cJSON
+ * object, finds or creates the FileInfo node, and adds the client as
+ * a peer.
  *
  * Parameters:
  *  - head: pointer to pointer to the linked list head
@@ -118,7 +58,22 @@ struct FileInfo *createFileInfo(const char *filename, const char *hash,
  * 
  * ================================================================ */
 int registerFile(struct FileInfo **head, cJSON *fileObj,
-                 const char *clientIP, int clientPort); 
+                 const char *clientIP, int clientPort);
+
+/* ================================================================
+ * registerFileFromQueryResponse():
+ * Extracts fileName, fileSize, fullFileHash, and the parallel
+ * clientIPs[] / ports[] arrays. Merges one queryResponse file
+ * entry's peers into the aggregated registry, keyed by
+ * fullFileHash.
+ *
+ * Parameters:
+ *  - head:    pointer to pointer to the linked list head
+ *  - fileObj: parsed cJSON object with queryResponse-shape fields
+ *
+ * Returns: 0 on success, -1 on missing/malformed fields
+ * ================================================================ */
+int registerFileFromQueryResponse(struct FileInfo **head, cJSON *fileObj);
 
 /* ================================================================
  * printFileList():
