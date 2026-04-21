@@ -45,6 +45,7 @@
  * = 65507 + 1 byte null terminator
  * = 65508
  * ================================================================ */
+#define UDP_PAYLOAD_LIMIT 65507
 #define BUFFER_SIZE 65508
 
 
@@ -52,6 +53,7 @@ int joinMulticastGroup(int sd, const char *multicastIP);
 void handleFileObject(struct FileInfo **head, cJSON *obj, const char *ip, int port);
 void dispatchRequest(int sd, cJSON *obj, struct FileInfo **head,
                      struct sockaddr_in *from, const char *ip, int port);
+void handleQuery(int sd, struct FileInfo *head, struct sockaddr_in *from);
 
 
 /* ================================================================
@@ -335,12 +337,114 @@ void dispatchRequest(int sd, cJSON *obj, struct FileInfo **head,
     
     // Query request, handle the query object.
     else if (strcmp(reqType, "query") == 0) {
-        printf("  -> Received query from %s:%d (handler not yet wired)\n",
-               ip, port);
+        printf("  -> Received query from %s:%d\n", ip, port);
+        handleQuery(sd, *head, from);
     }
     
     // Unknown requestType, drop the request.
     else {
         printf("  -> Error: unknown requestType '%s', dropping\n", reqType);
     }
+}
+
+
+/* ================================================================
+ * handleQuery():
+ * Builds a queryResponse JSON object from the current registry
+ * and unicasts it back to the sender captured by recvfrom().
+ *
+ * Parameters:
+ *   sd   - server socket descriptor (same socket that received)
+ *   head - registry head (read-only walk)
+ *   from - sender sockaddr_in captured by recvfrom() (unicast dest)
+ * 
+ * QueryResponse Object:
+ *   {
+ *     "requestType": "queryResponse",
+ *     "files": [
+ *       {
+ *         "filename":     "...",
+ *         "fileSize":     ...,
+ *         "fullFileHash": "...",
+ *         "clientIPs":    ["...", "..."],
+ *         "ports":        [..., ...]
+ *       },
+ *       ...
+ *     ]
+ *   }
+ * 
+ * ================================================================ */
+void handleQuery(int sd, struct FileInfo *head, struct sockaddr_in *from) {
+    // Step 1: Build the root queryResponse object
+    cJSON *root = cJSON_CreateObject();
+    if (root == NULL) {
+        printf("Error: cJSON_CreateObject failed in handleQuery\n");
+        return;
+    }
+
+    // Add the requestType field to the root object.
+    cJSON_AddStringToObject(root, "requestType", "queryResponse");
+
+    // Add the files array to the root object.
+    cJSON *files = cJSON_AddArrayToObject(root, "files");
+
+    // Step 2: Iterate through FileInfo nodes in the registry.
+    for (struct FileInfo *n = head; n != NULL; n = n->next) {
+        // Create a new JSON object for the file.
+        cJSON *f = cJSON_CreateObject();
+
+        // Add the node filename, fileSize, and fullFileHash fields to the file object.
+        cJSON_AddStringToObject(f, "filename",     n->filename);
+        cJSON_AddNumberToObject(f, "fileSize",     (double)n->fileSize);
+        cJSON_AddStringToObject(f, "fullFileHash", n->fullFileHash);
+
+        // Add the clientIPs and ports arrays to the file object.
+        cJSON *ips   = cJSON_AddArrayToObject(f, "clientIPs");
+        cJSON *ports = cJSON_AddArrayToObject(f, "ports");
+
+        // Iterate through the node's peers.
+        for (int i = 0; i < n->numberOfPeers; i++) {
+            // Add the node clientIP and clientPort to the file object arrays.
+            cJSON_AddItemToArray(ips,   cJSON_CreateString(n->clientIP[i]));
+            cJSON_AddItemToArray(ports, cJSON_CreateNumber(n->clientPort[i]));
+        }
+
+        // Add the file object to the files array.
+        cJSON_AddItemToArray(files, f);
+    }
+
+    // Step 3: Serialize the queryResponse object to an unformatted string to be sent.
+    char *s = cJSON_PrintUnformatted(root);
+    if (s == NULL) {
+        printf("Error: cJSON_PrintUnformatted failed for queryResponse\n");
+        cJSON_Delete(root);
+        return;
+    }
+
+    // Step 4: Validate the queryResponse object size is within the UDP payload limit.
+    size_t len = strlen(s);
+    if (len > UDP_PAYLOAD_LIMIT) {
+        fprintf(stderr,
+                "queryResponse exceeds UDP limit (%zu > %d) - send aborted\n",
+                len, UDP_PAYLOAD_LIMIT);
+        cJSON_free(s);
+        cJSON_Delete(root);
+        return;
+    }
+
+    // Step 5: Unicast the response to the sender's address.
+    ssize_t sent = sendto(sd, s, len, 0, (struct sockaddr *)from, sizeof(*from));
+    if (sent == -1) {
+        perror("sendto");
+    }
+    else {
+        char ipStr[INET_ADDRSTRLEN];
+        inet_ntop(AF_INET, &from->sin_addr, ipStr, sizeof(ipStr));
+        printf("  -> Sent queryResponse (%zd bytes) to %s:%d\n",
+               sent, ipStr, ntohs(from->sin_port));
+    }
+
+    // Step 6: Cleanup: free both the printed string and the tree.
+    cJSON_free(s);
+    cJSON_Delete(root);
 }
