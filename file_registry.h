@@ -76,6 +76,16 @@ int registerFile(struct FileInfo **head, cJSON *fileObj,
 int registerFileFromQueryResponse(struct FileInfo **head, cJSON *fileObj);
 
 /* ================================================================
+ * freeFileRegistry():
+ * Walks the linked list and frees every node, then sets *head = NULL.
+ * Used on client exit.
+ *
+ * Parameters:
+ *  - head: pointer to pointer to the linked list head
+ * ================================================================ */
+void freeFileRegistry(struct FileInfo **head);
+
+/* ================================================================
  * printFileList():
  * Prints the full file registry. For each file, prints the filename, 
  * full SHA-256 hash, and all registered clients with their IP:port 
