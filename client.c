@@ -37,7 +37,8 @@
 static int  uploadDirectory(int sd, const struct sockaddr_in *server_address,
                             const char *destIP, int destPort,
                             const char *dirPath, const char *chunksDir);
-static int sendQuery(int sd, const struct sockaddr_in *server_address);
+static int  sendQuery(int sd, const struct sockaddr_in *server_address);
+static int  readMenuChoice(void);
 
 
 /* ================================================================
@@ -244,4 +245,38 @@ static int sendQuery(int sd, const struct sockaddr_in *server_address) {
         return -1;
     }
     return 0;
+}
+
+
+/* ================================================================
+ * readMenuChoice():
+ * Reads one line from stdin and interprets it as a menu choice.
+ *
+ * Returns:
+ *    1   -> user entered "1" (query)
+ *    2   -> user entered "2" (exit)
+ *   -1   -> invalid input (empty line, non-"1"/"2" text)
+ *   -2   -> EOF on stdin (Ctrl-D or closed stdin)
+ * ================================================================ */
+static int readMenuChoice(void) {
+    // Step 1: Read one line (up to 63 chars + null terminator) from stdin.
+    char line[64];
+    if (fgets(line, sizeof(line), stdin) == NULL) {
+        return -2;
+    }
+
+    /* ----------------------------------------------------------
+     * Step 2: Strip the trailing newline that fgets preserves, if
+     * present. Guarded by len > 0 so we never touch line[-1] on an
+     * empty buffer.
+     * ---------------------------------------------------------- */
+    size_t len = strlen(line);
+    if (len > 0 && line[len - 1] == '\n') {
+        line[len - 1] = '\0';
+    }
+
+    // Step 3: Strict match. Anything other than exactly "1" or "2" is invalid.
+    if (strcmp(line, "1") == 0) return 1;
+    if (strcmp(line, "2") == 0) return 2;
+    return -1;
 }
