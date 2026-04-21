@@ -18,6 +18,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <errno.h>
+#include <inttypes.h>           // printing int64_t fileSize
 
 // POSIX/system headers
 #include <unistd.h>
@@ -31,6 +32,7 @@
 #include "libs/cJSON.h"
 #include "utils/utils.h"
 #include "file_processing.h"
+#include "file_registry.h"      // struct FileInfo, registerFileFromQueryResponse
 
 
 // Forward declarations
@@ -39,6 +41,7 @@ static int  uploadDirectory(int sd, const struct sockaddr_in *server_address,
                             const char *dirPath, const char *chunksDir);
 static int  sendQuery(int sd, const struct sockaddr_in *server_address);
 static int  readMenuChoice(void);
+static void renderLiveRegion(struct FileInfo *head, int *liveLines);
 
 
 /* ================================================================
@@ -279,4 +282,65 @@ static int readMenuChoice(void) {
     if (strcmp(line, "1") == 0) return 1;
     if (strcmp(line, "2") == 0) return 2;
     return -1;
+}
+
+
+/* ================================================================
+ * renderLiveRegion():
+ * Redraws the "live region" at the bottom of the terminal: The
+ * aggregated file table (if any) plus the menu and the "> " prompt.
+ *
+ * liveLines counts the number of '\n' characters emitted by the
+ * previous render. On re-render, we use \033[<N>F to move the cursor
+ * to column 0 of N rows up, then \033[J to erase from there to
+ * end-of-screen.
+ *
+ * Parameters:
+ *   head      - aggregated FileInfo list (NULL = empty state, table suppressed)
+ *   liveLines - in/out: previous render's newline count; updated on exit
+ * ================================================================ */
+static void renderLiveRegion(struct FileInfo *head, int *liveLines) {
+    // Step 1: Erase the previous live region, if any.
+    if (*liveLines > 0) {
+        printf("\033[%dF\033[J", *liveLines);
+    }
+
+    int newlines = 0;
+
+    // Step 2: Table (only if we have aggregated entries).
+    if (head != NULL) {
+        printf("\nFiles Available Across Servers:\n");
+        newlines += 2;
+
+        const char *hr = "--------------------------------------------------------";
+        printf("%s\n", hr);
+        newlines += 1;
+        printf("Choice | File Name                  | Size     | Full Hash\n");
+        newlines += 1;
+        printf("%s\n", hr);
+        newlines += 1;
+
+        int choice = 1;
+        for (struct FileInfo *n = head; n != NULL; n = n->next) {
+            printf("%-6d | %-26s | %8" PRId64 " | %s\n",
+                   choice++, n->filename, n->fileSize, n->fullFileHash);
+            newlines += 1;
+        }
+        printf("\n");
+        newlines += 1;
+    }
+
+    // Step 3: Menu options + prompt (prompt has no '\n', not counted).
+    printf("Select an option:\n");
+    newlines += 1;
+    printf("1. Request JSON of files from servers\n");
+    newlines += 1;
+    printf("2. Exit\n");
+    newlines += 1;
+    printf("> ");
+
+    // Step 4: Flush the stdout buffer to ensure the prompt is displayed.
+    fflush(stdout);
+
+    *liveLines = newlines;
 }
