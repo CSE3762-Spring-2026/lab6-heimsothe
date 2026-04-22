@@ -110,7 +110,7 @@ int main(int argc, char *argv[]) {
     socklen_t addr_len;                    // Length of client address struct
     int bytesReceived;                     // Number of bytes received
     char clientIP[INET_ADDRSTRLEN];        // Sender IP as printable string
-    int lastRegistryLines = 0;             // Lines printed by the last registry display
+    int rendered = 0;                      // 0 until we've saved a cursor anchor
 
     while (1) {
         // Reset addr_len before EACH recvfrom() call.
@@ -128,22 +128,22 @@ int main(int argc, char *argv[]) {
         /* ----------------------------------------------------------
          * Erase ONLY the previous file registry section.
          *
-         * Move the cursor up by the number of lines the last 
-         * printFileList() call produced, then erase from the cursor
-         * to the end of the screen. Preserves the setup banner and 
-         * all log messages (received from, registration arrows) while 
-         * the registry table refreshes in place at the bottom.
+         * On re-entry, restore the cursor to the anchor saved just
+         * before the previous registry, then erase from there to end
+         * of screen.
+         * 
+         * Preserves the setup banner and every log message above while
+         * the registry refreshes in place at the bottom.
          *
-         * ANSI escape sequences used:
-         *  - \033[<N>A: move cursor up N lines
+         * ANSI cursor save/restore to anchor the top of the region:
+         *  - \033[s: save the current cursor position
+         *  - \033[u: restore the cursor to the saved position
          *  - \033[J: erase from cursor to end of screen
          *
-         * On the very first datagram (lastRegistryLines == 0),
-         * nothing is erased.
          * ---------------------------------------------------------- */
-        if (lastRegistryLines > 0) {
-            printf("\033[%dA\033[J", lastRegistryLines);
-            printf("\n");  // Flushes and adds blank line separating previous entry
+        if (rendered) {
+            printf("\033[u\033[J");
+            printf("\n");  // Blank separator between datagrams
         }
 
         // Null terminate buffer
@@ -213,9 +213,11 @@ int main(int argc, char *argv[]) {
             printf("Raw data: %s\n", buffer);
         }
 
-        /* Display the full file registry after each datagram
-         * Store line count to erase this section next time */
-        lastRegistryLines = printFileList(fileList);
+        // Save cursor anchor just above the registry to restore to next iteration
+        printf("\033[s");
+        rendered = 1;
+        // Display the full file registry after each datagram.
+        printFileList(fileList);
 
         // Free the cJSON object
         cJSON_Delete(json);

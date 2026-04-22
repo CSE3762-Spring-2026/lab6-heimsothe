@@ -420,29 +420,22 @@ void freeFileRegistry(struct FileInfo **head) {
 
 /* ================================================================
  * printFileList():
- * Prints the full file registry. For each file, prints the filename, 
- * full SHA-256 hash, and all registered clients with their IP:port 
+ * Prints the full file registry. For each file, prints the filename,
+ * full SHA-256 hash, and all registered clients with their IP:port
  * pairs.
  *
  * Parameters:
  *  - head: pointer to the first node in the linked list
  *
- * Returns: number of terminal lines printed (used by the server
- *          to erase and replace only the registry section)
- * 
  * ================================================================ */
-int printFileList(struct FileInfo *head) {
-    int lines = 0; // Track number of terminal lines printed
-
+void printFileList(struct FileInfo *head) {
     printf("\n================== FILE REGISTRY ==================\n");
-    lines += 2;  // header line + blank line
 
     // Handle empty registry
     if (head == NULL) {
         printf("  (empty - no files registered)\n");
         printf("====================================================\n\n");
-        lines += 3;  // message + footer + trailing blank
-        return lines;
+        return;
     }
 
     // Iterate through the linked list and print each file's information
@@ -452,7 +445,6 @@ int printFileList(struct FileInfo *head) {
         printf("File: %s\n", current->filename);
         printf("Hash: %s\n", current->fullFileHash);
         printf("Peers (%d):\n", current->numberOfPeers);
-        lines += 3; // file + hash + peers
 
         // Print each registered client's IP:port
         for (int i = 0; i < current->numberOfPeers; i++) {
@@ -460,7 +452,6 @@ int printFileList(struct FileInfo *head) {
                    i + 1,
                    current->clientIP[i],
                    current->clientPort[i]);
-            lines++; // each peer
         }
 
         current = current->next;
@@ -468,12 +459,8 @@ int printFileList(struct FileInfo *head) {
         // Blank line between entries (but not after the last one)
         if (current != NULL) {
             printf("\n");
-            lines++;
         }
     }
 
     printf("====================================================\n\n");
-    lines += 2;  // footer + trailing blank
-
-    return lines;
 }

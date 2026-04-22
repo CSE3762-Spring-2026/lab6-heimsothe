@@ -44,7 +44,7 @@ static int  uploadDirectory(int sd, const struct sockaddr_in *server_address,
                             const char *dirPath, const char *chunksDir);
 static int  sendQuery(int sd, const struct sockaddr_in *server_address);
 static int  readMenuChoice(void);
-static void renderLiveRegion(struct FileInfo *head, int *liveLines);
+static void renderLiveRegion(struct FileInfo *head, int *rendered);
 static void handleIncomingResponse(int sd, struct FileInfo **aggregated);
 
 
@@ -120,9 +120,9 @@ int main(int argc, char *argv[]) {
      * on which fd.
      * ---------------------------------------------------------- */
     struct FileInfo *aggregated = NULL;  // client-side aggregated registry
-    int liveLines = 0;                   // newlines emitted by previous render
+    int rendered = 0;                    // 0 until renderLiveRegion has anchored once
 
-    renderLiveRegion(aggregated, &liveLines);  // initial menu prompt
+    renderLiveRegion(aggregated, &rendered);  // initial menu prompt
 
     while (1) {
         // Rebuild the fd_set every iteration and clear state
@@ -155,13 +155,13 @@ int main(int argc, char *argv[]) {
                 break;  // explicit exit (2) or EOF / ^D (-2)
             }
             // choice == -1 (invalid) falls through to the re-render, silently reprompt
-            renderLiveRegion(aggregated, &liveLines);
+            renderLiveRegion(aggregated, &rendered);
         }
 
         // Socket branch: a server replied with a queryResponse
         if (FD_ISSET(sd, &fds)) {
             handleIncomingResponse(sd, &aggregated);
-            renderLiveRegion(aggregated, &liveLines);
+            renderLiveRegion(aggregated, &rendered);
         }
     }
 
@@ -266,7 +266,7 @@ static int uploadDirectory(int sd, const struct sockaddr_in *server_address,
         // Step e: Cleanup and delay
         cJSON_free(jsonString);
         cJSON_Delete(fileObj);
-        usleep(500000);
+        // usleep(500000);
     }
 
     closedir(dir);
@@ -353,62 +353,58 @@ static int readMenuChoice(void) {
 
 /* ================================================================
  * renderLiveRegion():
- * Redraws the "live region" at the bottom of the terminal: The
- * aggregated file table (if any) plus the menu and the "> " prompt.
+ * Redraws the live region at the bottom of the terminal:
+ * The aggregated file table (if any) plus the menu and the "> " prompt.
  *
- * liveLines counts the number of '\n' characters emitted by the
- * previous render. On re-render, we use \033[<N>F to move the cursor
- * to column 0 of N rows up, then \033[J to erase from there to
- * end-of-screen.
+ * ANSI cursor save/restore to anchor the top of the region:
+ *  - \033[s: save the current cursor position
+ *  - \033[u: restore the cursor to the saved position
+ *  - \033[J: erase from cursor to end of screen
  *
  * Parameters:
- *   head      - aggregated FileInfo list (NULL = empty state, table suppressed)
- *   liveLines - in/out: previous render's newline count; updated on exit
+ *   head     - aggregated FileInfo list (NULL = empty state, table suppressed)
+ *   rendered - in/out flag: 0 on the first call (no anchor yet), nonzero after.
+ * 
  * ================================================================ */
-static void renderLiveRegion(struct FileInfo *head, int *liveLines) {
-    // Step 1: Erase the previous live region, if any.
-    if (*liveLines > 0) {
-        printf("\033[%dF\033[J", *liveLines);
+static void renderLiveRegion(struct FileInfo *head, int *rendered) {
+    /* ----------------------------------------------------------
+     * Step 1: On re-render, restore cursor to the saved anchor and
+     * erase everything below it. First call: nothing to restore.
+     * ---------------------------------------------------------- */
+    if (*rendered) {
+        printf("\033[u\033[J");
     }
 
-    int newlines = 0;
+    // Step 2: Save the current cursor position as the anchor for NEXT cycle.
+    printf("\033[s");
 
-    // Step 2: Table (only if we have aggregated entries).
+    // Step 3: Table (only if we have aggregated entries).
     if (head != NULL) {
         printf("\nFiles Available Across Servers:\n");
-        newlines += 2;
 
         const char *hr = "--------------------------------------------------------";
         printf("%s\n", hr);
-        newlines += 1;
         printf("Choice | File Name                  | Size     | Full Hash\n");
-        newlines += 1;
         printf("%s\n", hr);
-        newlines += 1;
 
         int choice = 1;
         for (struct FileInfo *n = head; n != NULL; n = n->next) {
             printf("%-6d | %-26s | %8" PRId64 " | %s\n",
                    choice++, n->filename, n->fileSize, n->fullFileHash);
-            newlines += 1;
         }
         printf("\n");
-        newlines += 1;
     }
 
-    // Step 3: Menu options + prompt (prompt has no '\n', not counted).
+    // Step 4: Menu options + prompt.
     printf("Select an option:\n");
-    newlines += 1;
     printf("1. Request JSON of files from servers\n");
-    newlines += 1;
     printf("2. Exit\n");
-    newlines += 1;
     printf("> ");
 
-    // Step 4: Flush the stdout buffer to ensure the prompt is displayed.
+    // Step 5: Flush the stdout buffer to ensure the prompt is displayed.
     fflush(stdout);
-
-    *liveLines = newlines;
+    // Flip the flag so subsequent calls erase.
+    *rendered = 1;
 }
 
 

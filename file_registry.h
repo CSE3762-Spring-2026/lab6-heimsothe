@@ -87,17 +87,14 @@ void freeFileRegistry(struct FileInfo **head);
 
 /* ================================================================
  * printFileList():
- * Prints the full file registry. For each file, prints the filename, 
- * full SHA-256 hash, and all registered clients with their IP:port 
+ * Prints the full file registry. For each file, prints the filename,
+ * full SHA-256 hash, and all registered clients with their IP:port
  * pairs.
  *
  * Parameters:
  *  - head: pointer to the first node in the linked list
  *
- * Returns: number of terminal lines printed (used by the server
- *          to erase and replace only the registry section)
- *
  * ================================================================ */
-int printFileList(struct FileInfo *head);
+void printFileList(struct FileInfo *head);
 
 #endif /* FILE_REGISTRY_H */
