@@ -71,7 +71,10 @@ int registerFile(struct FileInfo **head, cJSON *fileObj,
  *  - head:    pointer to pointer to the linked list head
  *  - fileObj: parsed cJSON object with queryResponse-shape fields
  *
- * Returns: 0 on success, -1 on missing/malformed fields
+ * Returns:  1 if aggregated registry changed (new file node created or new
+ *             peer added to an existing node),
+ *           0 if the entry was valid but nothing changed,
+ *          -1 on missing or malformed required fields.
  * ================================================================ */
 int registerFileFromQueryResponse(struct FileInfo **head, cJSON *fileObj);
 

@@ -91,9 +91,8 @@ static int isClientRegistered(struct FileInfo *node, const char *ip, int port) {
  * 
  * ================================================================ */
 static int addPeerToFile(struct FileInfo *node, const char *ip, int port) {
-    // Check for duplicate - same client already registered
+    // Check for duplicate, same client already registered
     if (isClientRegistered(node, ip, port)) {
-        printf("  -> Client %s:%d already registered for this file\n", ip, port);
         return -1;
     }
 
@@ -104,8 +103,10 @@ static int addPeerToFile(struct FileInfo *node, const char *ip, int port) {
         return -1;
     }
 
-    /* Add the new client to the next available slot.
-     * numberOfPeers == count and the index for the next insertion. */
+    /* ----------------------------------------------------------
+     * Add the new client to the next available slot.
+     * numberOfPeers == count and the index for the next insertion.
+     * ---------------------------------------------------------- */
     strncpy(node->clientIP[node->numberOfPeers], ip, INET_ADDRSTRLEN - 1);
     node->clientIP[node->numberOfPeers][INET_ADDRSTRLEN - 1] = '\0';
     node->clientPort[node->numberOfPeers] = port;
@@ -291,7 +292,11 @@ int registerFile(struct FileInfo **head, cJSON *fileObj,
  *  - head:    pointer to pointer to the linked list head
  *  - fileObj: parsed cJSON object with queryResponse-shape fields
  *
- * Returns: 0 on success, -1 on missing/malformed fields
+ * Returns:  1 if aggregated registry changed (new file node created or new
+ *             peer added to an existing node),
+ *           0 if the entry was valid but nothing changed (all peers already
+ *             present, or skipped due to empty/malformed peer list),
+ *          -1 on missing or malformed required fields.
  * ================================================================ */
 int registerFileFromQueryResponse(struct FileInfo **head, cJSON *fileObj) {
     /* ----------------------------------------------------------
@@ -347,6 +352,7 @@ int registerFileFromQueryResponse(struct FileInfo **head, cJSON *fileObj) {
      * ---------------------------------------------------------- */
     struct FileInfo *node = findFileByHash(*head, hash);
 
+    // New file, create a node and insert at the head of the linked list.
     if (node == NULL) {
         // An entry with no peers can't be downloaded from - skip it.
         if (ipCount == 0) {
@@ -383,19 +389,26 @@ int registerFileFromQueryResponse(struct FileInfo **head, cJSON *fileObj) {
                 addPeerToFile(node, ip, port);
             }
         }
+        return 1;  // Created a new node = state changed.
     }
+
+    // Existing node, merge valid peers
     else {
-        // Existing node, merge valid peers. addPeerToFile handles duplicates.
+        // Flag whether addPeerToFile accepted any new peers (returned 0)
+        int anyAdded = 0;
         for (int i = 0; i < ipCount; i++) {
             const char *ip;
             int port;
+            // Extract and validate peer i. If it's bad, skip it.
             if (peerAtIndex(ipsArr, portsArr, i, filename, &ip, &port)) {
-                addPeerToFile(node, ip, port);
+                // Try to add the peer to the node. If it's a duplicate, it will return -1.
+                if (addPeerToFile(node, ip, port) == 0) {
+                    anyAdded = 1;
+                }
             }
         }
+        return anyAdded;
     }
-
-    return 0;  // Success
 }
 
 

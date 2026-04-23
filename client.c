@@ -44,8 +44,9 @@ static int  uploadDirectory(int sd, const struct sockaddr_in *server_address,
                             const char *dirPath, const char *chunksDir);
 static int  sendQuery(int sd, const struct sockaddr_in *server_address);
 static int  readMenuChoice(void);
-static void renderLiveRegion(struct FileInfo *head, int *rendered);
-static void handleIncomingResponse(int sd, struct FileInfo **aggregated);
+static void printFileTable(struct FileInfo *head);
+static void printMenu(void);
+static int  handleIncomingResponse(int sd, struct FileInfo **aggregated);
 
 
 /* ================================================================
@@ -120,9 +121,8 @@ int main(int argc, char *argv[]) {
      * on which fd.
      * ---------------------------------------------------------- */
     struct FileInfo *aggregated = NULL;  // client-side aggregated registry
-    int rendered = 0;                    // 0 until renderLiveRegion has anchored once
 
-    renderLiveRegion(aggregated, &rendered);  // initial menu prompt
+    printMenu();  // initial menu prompt
 
     while (1) {
         // Rebuild the fd_set every iteration and clear state
@@ -148,20 +148,58 @@ int main(int argc, char *argv[]) {
         // Stdin branch: user typed a menu choice
         if (FD_ISSET(STDIN_FILENO, &fds)) {
             int choice = readMenuChoice();
+
+            // choice == 1 (query): send a query to the server
             if (choice == 1) {
-                sendQuery(sd, &server_address);
+                // sendQuery failed if != 0: no response will come, print the menu.
+                if (sendQuery(sd, &server_address) != 0) {
+                    printFileTable(aggregated); // won't print if aggregated is NULL
+                    printMenu();
+                }
+
+                /* ----------------------------------------------------------
+                 * Aggregated list not empty from a previous query:
+                 * Print the menu now so the user sees an immediate response
+                 * to their input.
+                 * 
+                 * If an incoming datagram brings new data the socket branch
+                 * will print again with the merged state. If all responses
+                 * are redundant, this single print is the only feedback.
+                 * ---------------------------------------------------------- */
+                else if (aggregated != NULL) {
+                    printFileTable(aggregated);
+                    printMenu();
+                }
+                /* ----------------------------------------------------------
+                 * else: first ever press (aggregated empty). Waiting for the
+                 * first response. Handled by the socket branch. Do nothing.
+                 * ---------------------------------------------------------- */
             }
+
+            // explicit exit (2) or EOF / ^D (-2) (exit the loop)
             else if (choice == 2 || choice == -2) {
-                break;  // explicit exit (2) or EOF / ^D (-2)
+                break;
             }
-            // choice == -1 (invalid) falls through to the re-render, silently reprompt
-            renderLiveRegion(aggregated, &rendered);
+
+            // choice == -1 (invalid input): reprompt.
+            else {
+                printFileTable(aggregated);
+                printMenu();
+            }
         }
 
         // Socket branch: a server replied with a queryResponse
         if (FD_ISSET(sd, &fds)) {
-            handleIncomingResponse(sd, &aggregated);
-            renderLiveRegion(aggregated, &rendered);
+            /* ----------------------------------------------------------
+             * Print the menu only when the datagram actually added new
+             * state (new file or new peer). Redundant replies from
+             * additional servers on the multicast group deliver the same
+             * data and should not produce duplicate tables.
+             * ---------------------------------------------------------- */
+            if (handleIncomingResponse(sd, &aggregated) > 0) {
+                printFileTable(aggregated);
+                printMenu();
+            }
         }
     }
 
@@ -352,74 +390,65 @@ static int readMenuChoice(void) {
 
 
 /* ================================================================
- * renderLiveRegion():
- * Redraws the live region at the bottom of the terminal:
- * The aggregated file table (if any) plus the menu and the "> " prompt.
- *
- * ANSI cursor save/restore to anchor the top of the region:
- *  - \033[s: save the current cursor position
- *  - \033[u: restore the cursor to the saved position
- *  - \033[J: erase from cursor to end of screen
+ * printFileTable():
+ * Prints the aggregated file list as a numbered table. No-op when
+ * the list is empty so callers can invoke unconditionally.
  *
  * Parameters:
- *   head     - aggregated FileInfo list (NULL = empty state, table suppressed)
- *   rendered - in/out flag: 0 on the first call (no anchor yet), nonzero after.
- * 
+ *   head - aggregated FileInfo list (NULL = empty state, nothing printed)
  * ================================================================ */
-static void renderLiveRegion(struct FileInfo *head, int *rendered) {
-    /* ----------------------------------------------------------
-     * Step 1: On re-render, restore cursor to the saved anchor and
-     * erase everything below it. First call: nothing to restore.
-     * ---------------------------------------------------------- */
-    if (*rendered) {
-        printf("\033[u\033[J");
+static void printFileTable(struct FileInfo *head) {
+    if (head == NULL) {
+        return;
     }
 
-    // Step 2: Save the current cursor position as the anchor for NEXT cycle.
-    printf("\033[s");
+    printf("\nFiles Available Across Servers:\n");
 
-    // Step 3: Table (only if we have aggregated entries).
-    if (head != NULL) {
-        printf("\nFiles Available Across Servers:\n");
+    const char *hr = "--------------------------------------------------------";
+    printf("%s\n", hr);
+    printf("Choice | File Name                  | Size     | Full Hash\n");
+    printf("%s\n", hr);
 
-        const char *hr = "--------------------------------------------------------";
-        printf("%s\n", hr);
-        printf("Choice | File Name                  | Size     | Full Hash\n");
-        printf("%s\n", hr);
-
-        int choice = 1;
-        for (struct FileInfo *n = head; n != NULL; n = n->next) {
-            printf("%-6d | %-26s | %8" PRId64 " | %s\n",
-                   choice++, n->filename, n->fileSize, n->fullFileHash);
-        }
-        printf("\n");
+    int choice = 1;
+    for (struct FileInfo *n = head; n != NULL; n = n->next) {
+        printf("%-6d | %-26s | %8" PRId64 " | %s\n",
+               choice++, n->filename, n->fileSize, n->fullFileHash);
     }
+    printf("\n");
+}
 
-    // Step 4: Menu options + prompt.
+
+/* ================================================================
+ * printMenu():
+ * Prints the menu options and the "> " prompt. Flushes stdout so
+ * the prompt is visible without a trailing newline.
+ * ================================================================ */
+static void printMenu(void) {
     printf("Select an option:\n");
     printf("1. Request JSON of files from servers\n");
     printf("2. Exit\n");
     printf("> ");
-
-    // Step 5: Flush the stdout buffer to ensure the prompt is displayed.
     fflush(stdout);
-    // Flip the flag so subsequent calls erase.
-    *rendered = 1;
 }
 
 
 /* ================================================================
  * handleIncomingResponse():
  * Reads one UDP datagram from sd, expects a queryResponse, and
- * merges its files[] into the aggregated FileInfo registry. Silently 
+ * merges its files[] into the aggregated FileInfo registry. Silently
  * drops any datagram whose requestType is not "queryResponse".
  *
  * Parameters:
  *   sd         - socket descriptor (the same one we send on)
  *   aggregated - pointer to the head pointer of the client-side registry;
  *                double pointer because merging may create the first node
+ *
+ * Returns: 1 if the aggregated registry changed as a result of the
+ * datagram (new file or new peer). 0 otherwise (empty datagram, all
+ * duplicate data, or early drop on malformed input).
+ * 
  * ================================================================ */
-static void handleIncomingResponse(int sd, struct FileInfo **aggregated) {
+static int handleIncomingResponse(int sd, struct FileInfo **aggregated) {
     // Step 1: Receive a UDP datagram from the multicast group.
     char buf[BUFFER_SIZE];
     struct sockaddr_in from;
@@ -429,7 +458,7 @@ static void handleIncomingResponse(int sd, struct FileInfo **aggregated) {
                          (struct sockaddr *)&from, &fromlen);
     if (n < 0) {
         perror("recvfrom(queryResponse)");
-        return;
+        return 0;
     }
     buf[n] = '\0'; // Null terminate the buffer.
 
@@ -437,7 +466,7 @@ static void handleIncomingResponse(int sd, struct FileInfo **aggregated) {
     cJSON *root = cJSON_Parse(buf);
     if (root == NULL) {
         printf("Error: Invalid JSON on client socket, dropping\n");
-        return;
+        return 0;
     }
 
     // Step 3: Validate requestType. Anything other than "queryResponse" is dropped.
@@ -445,7 +474,7 @@ static void handleIncomingResponse(int sd, struct FileInfo **aggregated) {
         cJSON_GetObjectItem(root, "requestType"));
     if (reqType == NULL || strcmp(reqType, "queryResponse") != 0) {
         cJSON_Delete(root);
-        return;
+        return 0;
     }
 
     // Step 4: Extract the files[] array.
@@ -453,18 +482,29 @@ static void handleIncomingResponse(int sd, struct FileInfo **aggregated) {
     if (!cJSON_IsArray(files)) {
         printf("Error: queryResponse missing 'files' array, dropping\n");
         cJSON_Delete(root);
-        return;
+        return 0;
     }
 
-    // Step 5: Merge every file entry into the aggregated registry.
-    int count = cJSON_GetArraySize(files);
+    // Step 5: Merge every file entry into the aggregated registry
+    int changed = 0;
+    int count   = cJSON_GetArraySize(files);
     for (int i = 0; i < count; i++) {
         cJSON *f = cJSON_GetArrayItem(files, i);
-        if (registerFileFromQueryResponse(aggregated, f) != 0) {
+        
+        /* ----------------------------------------------------------
+         * 1 if the aggregated registry changed state
+         * 0 if the entry was valid but nothing changed
+         * ---------------------------------------------------------- */
+        int r = registerFileFromQueryResponse(aggregated, f);
+        if (r > 0) {
+            changed = 1;
+        }
+        else if (r < 0) {
             printf("Warning: could not merge queryResponse file index %d\n", i);
         }
     }
 
     // Step 6: Free the parsed tree (children are freed recursively).
     cJSON_Delete(root);
+    return changed;
 }

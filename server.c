@@ -110,7 +110,6 @@ int main(int argc, char *argv[]) {
     socklen_t addr_len;                    // Length of client address struct
     int bytesReceived;                     // Number of bytes received
     char clientIP[INET_ADDRSTRLEN];        // Sender IP as printable string
-    int rendered = 0;                      // 0 until we've saved a cursor anchor
 
     while (1) {
         // Reset addr_len before EACH recvfrom() call.
@@ -123,27 +122,6 @@ int main(int argc, char *argv[]) {
         if (bytesReceived == -1) {
             perror("recvfrom");
             continue; // Skip and continue running
-        }
-
-        /* ----------------------------------------------------------
-         * Erase ONLY the previous file registry section.
-         *
-         * On re-entry, restore the cursor to the anchor saved just
-         * before the previous registry, then erase from there to end
-         * of screen.
-         * 
-         * Preserves the setup banner and every log message above while
-         * the registry refreshes in place at the bottom.
-         *
-         * ANSI cursor save/restore to anchor the top of the region:
-         *  - \033[s: save the current cursor position
-         *  - \033[u: restore the cursor to the saved position
-         *  - \033[J: erase from cursor to end of screen
-         *
-         * ---------------------------------------------------------- */
-        if (rendered) {
-            printf("\033[u\033[J");
-            printf("\n");  // Blank separator between datagrams
         }
 
         // Null terminate buffer
@@ -213,9 +191,6 @@ int main(int argc, char *argv[]) {
             printf("Raw data: %s\n", buffer);
         }
 
-        // Save cursor anchor just above the registry to restore to next iteration
-        printf("\033[s");
-        rendered = 1;
         // Display the full file registry after each datagram.
         printFileList(fileList);
 

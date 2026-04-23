@@ -13,3 +13,5 @@ server
 
 # Chunk output
 CHUNKS/
+client_output.txt
+server_output.txt
